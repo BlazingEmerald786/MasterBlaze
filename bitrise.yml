@@ -1,0 +1,36 @@
+format_version: '13'
+default_step_lib_source: https://github.com/bitrise-io/bitrise-steplib.git
+workflows:
+  primary:
+    steps:
+    - git-clone@8: {}
+    - script@1:
+        title: Bundle libraries for offline use
+        inputs:
+        - content: |-
+            #!/usr/bin/env bash
+            set -x
+            cd app/src/main/assets
+            mkdir -p lib
+            for u in $(grep -o 'https://cdnjs[^"]*' index.html | sort -u); do
+              f="lib/$(basename "$u")"
+              if curl -fsSL "$u" -o "$f"; then
+                sed -i "s#$u#$f#g" index.html
+              else
+                echo "FAILED to download $u"; rm -f "$f"
+              fi
+            done
+            ls -la lib
+            grep -c 'cdnjs' index.html || true
+    - script@1:
+        title: Build debug APK
+        inputs:
+        - content: |-
+            #!/usr/bin/env bash
+            set -ex
+            curl -sSL -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-8.7-bin.zip
+            unzip -q /tmp/gradle.zip -d /tmp
+            /tmp/gradle-8.7/bin/gradle --no-daemon assembleDebug
+            mkdir -p "$BITRISE_DEPLOY_DIR"
+            cp app/build/outputs/apk/debug/app-debug.apk "$BITRISE_DEPLOY_DIR/FileStudio.apk"
+    - deploy-to-bitrise-io@2: {}

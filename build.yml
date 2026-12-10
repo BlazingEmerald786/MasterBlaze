@@ -1,0 +1,87 @@
+name: Build APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore folder layout
+        run: |
+          set -x
+          ls -la
+          mkdir -p app/src/main/java/com/filestudio/app app/src/main/assets
+          if [ -f index.html ]; then mv -f index.html app/src/main/assets/index.html; fi
+          if [ -f AndroidManifest.xml ]; then mv -f AndroidManifest.xml app/src/main/AndroidManifest.xml; fi
+          if [ -f MainActivity.java ]; then mv -f MainActivity.java app/src/main/java/com/filestudio/app/MainActivity.java; fi
+          cat > settings.gradle <<'EOF2'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = 'FileStudio'
+          include ':app'
+          EOF2
+          cat > build.gradle <<'EOF2'
+          plugins { id 'com.android.application' version '8.5.2' apply false }
+          EOF2
+          cat > app/build.gradle <<'EOF2'
+          plugins { id 'com.android.application' }
+          android {
+              namespace 'com.filestudio.app'
+              compileSdk 34
+              defaultConfig {
+                  applicationId 'com.filestudio.app'
+                  minSdk 21
+                  targetSdk 34
+                  versionCode 2
+                  versionName '2.0'
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+              buildTypes { release { minifyEnabled false } }
+          }
+          EOF2
+          echo 'org.gradle.jvmargs=-Xmx2g' > gradle.properties
+          for f in app/src/main/assets/index.html app/src/main/AndroidManifest.xml app/src/main/java/com/filestudio/app/MainActivity.java; do
+            [ -f "$f" ] || { echo "MISSING $f"; ls -R; exit 1; }
+          done
+
+      - name: Bundle libraries for offline use
+        run: |
+          set -x
+          cd app/src/main/assets
+          mkdir -p lib
+          for u in $(grep -oE 'https://(cdnjs.cloudflare.com|cdn.jsdelivr.net)[^"]*' index.html | sort -u); do
+            f="lib/$(basename "$u")"
+            if curl -fsSL "$u" -o "$f"; then
+              sed -i "s#$u#$f#g" index.html
+            else
+              echo "FAILED to download $u"; rm -f "$f"
+            fi
+          done
+          ls -la lib
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Build debug APK
+        run: gradle --no-daemon assembleDebug
+
+      - name: Publish APK to Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-${{ github.run_number }}
+          name: File Studio build ${{ github.run_number }}
+          files: app/build/outputs/apk/debug/app-debug.apk
